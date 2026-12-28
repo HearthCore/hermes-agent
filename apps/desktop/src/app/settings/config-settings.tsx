@@ -12,6 +12,8 @@ import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
 import { isSubmitEnter } from '@/lib/ime'
 import { asText } from '@/lib/text'
+import { isPluginLiveMode } from '@/lib/voice-live'
+import { pluginVoiceName } from '@/lib/voice-live-copy'
 import { confirm } from '@/store/confirm'
 import { $activeConnectionId } from '@/store/connections'
 import {
@@ -108,6 +110,13 @@ const VOICE_MODE_LABELS = {
   'grok-live': 'Grok Voice',
   'gemini-live': 'Gemini Live',
   'elevenlabs-live': 'ElevenLabs Realtime'
+}
+
+/** The picker's labels, plugin engines named after their plugin. */
+function voiceModeLabels(auto: string, chained: string, options: readonly unknown[] = []) {
+  const plugins = options.filter(isPluginLiveMode).map(mode => [mode, pluginVoiceName(mode)])
+
+  return { ...VOICE_MODE_LABELS, ...Object.fromEntries(plugins), auto, chained }
 }
 
 export function ConfigSettings({
@@ -454,13 +463,10 @@ function modelPageFields(
   visibleFields: [string, ConfigFieldSchema][],
   agentModel: boolean | undefined
 ) {
-  const modelFields =
-    activeSectionId === 'model' ? visibleFields.filter(([key]) => !key.startsWith('delegation.')) : []
+  const modelFields = activeSectionId === 'model' ? visibleFields.filter(([key]) => !key.startsWith('delegation.')) : []
   const contextFields = agentModel ? modelFields.filter(([key]) => key === 'model_context_length') : []
   const mainFields = agentModel ? modelFields.filter(([key]) => key !== 'model_context_length') : modelFields
-  const trailingFields = visibleFields.filter(
-    field => !mainFields.includes(field) && !contextFields.includes(field)
-  )
+  const trailingFields = visibleFields.filter(field => !mainFields.includes(field) && !contextFields.includes(field))
 
   return { contextFields, mainFields, trailingFields }
 }
@@ -968,7 +974,7 @@ function ConfigSettingsInner({
             key === 'tts.elevenlabs.voice_id'
               ? elevenLabsVoiceLabels
               : key === 'voice.voice_chat_mode'
-                ? { ...VOICE_MODE_LABELS, auto: voiceKinds.autoOption, chained: voiceKinds.chatOption }
+                ? voiceModeLabels(voiceKinds.autoOption, voiceKinds.chatOption, field.options)
                 : undefined
           }
           profile={hostScope()}
@@ -981,6 +987,7 @@ function ConfigSettingsInner({
         <LiveVoiceAccess
           authFor={authKey => getNested(config, authKey)}
           onAuthChange={(authKey, value) => updateConfig(setConfigField(config, authKey, value))}
+          onVoiceChange={(voiceKey, voice) => updateConfig(setConfigField(config, voiceKey, voice))}
           profile={scopeProfile}
         />
       ) : null}
@@ -1009,11 +1016,11 @@ function ConfigSettingsInner({
 
   // The routing section ends on the "Subagent defaults" heading, so only delegation.* rows may follow
   // it; the model section's other rows (the main model's context window) go above it.
-  const { contextFields: agentContextFields, mainFields: mainModelFields, trailingFields } = modelPageFields(
-    activeSectionId,
-    visibleFields,
-    agentModel
-  )
+  const {
+    contextFields: agentContextFields,
+    mainFields: mainModelFields,
+    trailingFields
+  } = modelPageFields(activeSectionId, visibleFields, agentModel)
 
   const renderFields = (list: [string, ConfigFieldSchema][]) =>
     list.length === 0 ? null : compactAgent ? (

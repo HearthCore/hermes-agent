@@ -3,8 +3,9 @@ import type { OwnerScope } from '@/api/client'
 import { GeminiLiveSession } from './gemini-live'
 import { RealtimeSocketLiveSession } from './realtime-socket-live'
 import {
-  type LiveEngineMode,
+  type BuiltinLiveMode,
   type LiveHistoryMessage,
+  type PluginLiveMode,
   type VoiceLiveHandlers,
   VoiceLiveSession,
   type VoiceLiveTransport
@@ -26,7 +27,12 @@ interface LiveEngine {
   prewarm?: (owner: null | OwnerScope, history: LiveHistoryMessage[]) => void
 }
 
-export const LIVE_ENGINES: Record<LiveEngineMode, LiveEngine> = {
+/** A plugin engine speaks GPT-Live's WebRTC dialect, so it runs on the same session class. */
+export function pluginLiveEngine(mode: PluginLiveMode): LiveEngine {
+  return { create: (handlers, owner) => new VoiceLiveSession(handlers, owner, mode) }
+}
+
+export const LIVE_ENGINES: Record<BuiltinLiveMode, LiveEngine> = {
   'elevenlabs-live': {
     create: (handlers, owner) => new RealtimeSocketLiveSession('elevenlabs-live', handlers, owner),
     prewarm: (owner, history) => prewarmLiveGrant('elevenlabs-live', owner, history)

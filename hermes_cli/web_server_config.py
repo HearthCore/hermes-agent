@@ -20,7 +20,7 @@ from plugins.context_engine import configured_engine, is_turned_off
 from hermes_cli.web_server_memory import _normalize_memory_provider_name
 from speech.transcription.settings import STT_MODEL_CATALOG
 from speech.voice.elevenlabs_live import ELEVENLABS_LIVE_MODELS
-from speech.voice.live_engines import VOICE_CHAT_MODES
+from speech.voice.live_engines import VOICE_CHAT_MODES, voice_chat_modes
 from speech.voice.live_auth import AUTH_MODES
 from speech.wake_word.listener import _PROVIDER_PREFERENCE
 from utils import same_base_url_origin
@@ -477,6 +477,9 @@ def _schema_with_dynamic_provider_options() -> dict[str, dict[str, Any]]:
     def merge(key: str, options: list[str]) -> None:
         if _schema_select_options(key) is not None and options != CONFIG_SCHEMA[key]["options"]:
             overlay[key] = {**CONFIG_SCHEMA[key], "options": options}
+
+    # CUSTOM PATCH local-live-voice
+    merge("voice.voice_chat_mode", list(voice_chat_modes()))
 
     for kind in ("tts", "stt"):
         existing = _schema_select_options(f"{kind}.provider")

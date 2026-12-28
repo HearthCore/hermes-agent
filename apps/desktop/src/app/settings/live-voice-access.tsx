@@ -6,14 +6,17 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { type Translations, useI18n } from '@/i18n'
 import {
+  type BuiltinLiveMode,
   engineKeyRoute,
   fetchVoiceLiveStatus,
+  isPluginLiveMode,
   LIVE_AUTH_MODES,
   LIVE_ENGINE_MODES,
   LIVE_ENGINE_SIGN_IN,
   type LiveAuthMode,
   type LiveCredentialKind,
   type LiveEngineMode,
+  type LiveEngineStatus,
   type VoiceLiveStatus
 } from '@/lib/voice-live'
 import { engineShortName } from '@/lib/voice-live-copy'
@@ -60,7 +63,7 @@ function liveCredentialChain(auth: LiveAuthMode, held: HeldCredentials): LiveCre
 }
 
 /** Whose API key each engine reads, as the Keys page names it. */
-const KEY_NAME: Record<LiveEngineMode, string> = {
+const KEY_NAME: Record<BuiltinLiveMode, string> = {
   'elevenlabs-live': 'ElevenLabs',
   'gemini-live': 'Gemini',
   'gpt-live': 'OpenAI',
@@ -71,6 +74,8 @@ interface LiveVoiceAccessProps {
   /** The page's draft value of each engine's `voice.<engine>.auth`. */
   authFor: (key: string) => unknown
   onAuthChange: (key: string, value: LiveAuthMode) => void
+  /** A voice plugin's voice pick, saved under the plugin's own `voice_key`. */
+  onVoiceChange?: (key: string, value: string) => void
   profile?: string
 }
 
@@ -92,7 +97,12 @@ export function callButtonSummary(
  * this agent has, a sign-in / add-key action for the missing one, and which of the two the engine
  * runs on (`voice.<engine>.auth`: subscription first by default, then the key).
  */
-export function LiveVoiceAccess({ authFor, onAuthChange, profile }: LiveVoiceAccessProps) {
+export function LiveVoiceAccess({
+  authFor,
+  onAuthChange,
+  onVoiceChange = () => undefined,
+  profile
+}: LiveVoiceAccessProps) {
   const { t } = useI18n()
   const c = t.composer
   const kinds = useVoiceKindsCopy()
@@ -125,7 +135,9 @@ export function LiveVoiceAccess({ authFor, onAuthChange, profile }: LiveVoiceAcc
   // A backend from before the choice reports no `credentials`: it has nothing to show here.
   const engines = LIVE_ENGINE_MODES.filter(mode => status.engines[mode]?.credentials)
 
-  if (engines.length === 0) {
+  const plugins = Object.keys(status.engines).filter(isPluginLiveMode)
+
+  if (engines.length === 0 && plugins.length === 0) {
     return null
   }
 
@@ -143,6 +155,19 @@ export function LiveVoiceAccess({ authFor, onAuthChange, profile }: LiveVoiceAcc
         <p className="text-muted-foreground text-xs">{kinds.howToLive}</p>
       )}
       <p className="text-muted-foreground text-xs">{c.voiceAccessDescription}</p>
+      {plugins.map(mode => {
+        const engine = status.engines[mode]
+
+        return engine ? (
+          <PluginEngineRow
+            engine={engine}
+            key={mode}
+            name={engine.label ?? engineShortName(c, mode)}
+            onVoiceChange={onVoiceChange}
+            saved={engine.voiceKey ? authFor(engine.voiceKey) : undefined}
+          />
+        ) : null
+      })}
       {engines.map(mode => (
         <EngineAccessRow
           authFor={authFor}
@@ -165,13 +190,57 @@ export function LiveVoiceAccess({ authFor, onAuthChange, profile }: LiveVoiceAcc
   )
 }
 
+// CUSTOM PATCH local-live-voice
+/** A voice plugin's row: ready or why not, and the voice it speaks with. */
+function PluginEngineRow({
+  engine,
+  name,
+  onVoiceChange,
+  saved
+}: {
+  engine: LiveEngineStatus
+  name: string
+  onVoiceChange: (key: string, value: string) => void
+  saved: unknown
+}) {
+  const kinds = useVoiceKindsCopy()
+  const { voiceKey, voices = [] } = engine
+  const value = typeof saved === 'string' && saved ? saved : engine.voice
+
+  return (
+    <div className="grid gap-1 rounded-md border px-3 py-2 text-sm" data-testid="voice-plugin-engine">
+      <span className="flex items-center gap-2 font-medium">
+        {name}
+        <StatusLabel tone={engine.available ? 'ok' : 'neutral'}>
+          {engine.available ? kinds.ready : kinds.notReady}
+        </StatusLabel>
+      </span>
+      {engine.reason ? <span className="text-muted-foreground text-xs">{engine.reason}</span> : null}
+      {voiceKey && voices.length > 0 ? (
+        <Select onValueChange={voice => onVoiceChange(voiceKey, voice)} value={value}>
+          <SelectTrigger aria-label={name}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {voices.map(voice => (
+              <SelectItem key={voice.id} value={voice.id}>
+                {voice.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : null}
+    </div>
+  )
+}
+
 interface EngineAccessRowProps {
   authFor: (key: string) => unknown
   /** The Nous login has expired and the next call refreshes it. */
   nousRefresh: boolean
   held: HeldCredentials
   keysEditable: boolean
-  mode: LiveEngineMode
+  mode: BuiltinLiveMode
   onAuthChange: (key: string, value: LiveAuthMode) => void
   ready: boolean
   scope?: ProfileScope

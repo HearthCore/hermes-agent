@@ -35,7 +35,15 @@ import { openTalkOverTap, TalkOverHold, type TalkOverTap } from '@/lib/voice-tal
 /** The live (speech-to-speech) engines — `speech/voice/live_engines.py::LIVE_ENGINES`. */
 export const LIVE_ENGINE_MODES = ['gpt-live', 'grok-live', 'gemini-live', 'elevenlabs-live'] as const
 
-export type LiveEngineMode = (typeof LIVE_ENGINE_MODES)[number]
+export type BuiltinLiveMode = (typeof LIVE_ENGINE_MODES)[number]
+// CUSTOM PATCH local-live-voice
+/** A voice plugin of the profile (`ctx.register_realtime_voice_provider`): GPT-Live's dialect. */
+export type PluginLiveMode = `plugin:${string}`
+export type LiveEngineMode = BuiltinLiveMode | PluginLiveMode
+
+export function isPluginLiveMode(mode: unknown): mode is PluginLiveMode {
+  return typeof mode === 'string' && /^plugin:[a-z0-9][a-z0-9._-]{0,63}$/.test(mode)
+}
 
 /** The subscription sign-in that also runs an engine (GPT-Live on ChatGPT, Grok Voice on a
  *  SuperGrok / X Premium+ account). Gemini Live has none: no Google plan covers Live. */
@@ -50,12 +58,17 @@ export const LIVE_ENGINE_SIGN_IN: Partial<
     plan: 'ChatGPT',
     provider: 'openai-codex'
   },
-  'grok-live': { account: 'xAI', authKey: 'voice.grok_live.auth', plan: 'SuperGrok / X Premium+', provider: 'xai-oauth' }
+  'grok-live': {
+    account: 'xAI',
+    authKey: 'voice.grok_live.auth',
+    plan: 'SuperGrok / X Premium+',
+    provider: 'xai-oauth'
+  }
 }
 
 /** The env key each live engine reads; a missing-key row opens Providers → API keys on that
  *  vendor's card (GPT-Live's Nous-credits route needs no key of the user's). */
-const ENGINE_KEY: Record<LiveEngineMode, string> = {
+const ENGINE_KEY: Record<BuiltinLiveMode, string> = {
   'elevenlabs-live': 'ELEVENLABS_API_KEY',
   'gemini-live': 'GEMINI_API_KEY',
   'gpt-live': 'OPENAI_API_KEY',
@@ -63,7 +76,7 @@ const ENGINE_KEY: Record<LiveEngineMode, string> = {
 }
 
 /** Settings → Providers → API keys, scrolled to and expanding `mode`'s vendor key. */
-export function engineKeyRoute(mode: LiveEngineMode): string {
+export function engineKeyRoute(mode: BuiltinLiveMode): string {
   return `/settings?${new URLSearchParams({ key: ENGINE_KEY[mode], pview: 'keys', tab: 'providers' })}`
 }
 
@@ -71,7 +84,7 @@ export function engineKeyRoute(mode: LiveEngineMode): string {
 export type VoiceChatMode = 'auto' | 'chained' | LiveEngineMode
 
 /** Whose account each live engine runs on (brand names, not translated). */
-export const LIVE_ENGINE_VENDOR: Record<LiveEngineMode, string> = {
+export const LIVE_ENGINE_VENDOR: Record<BuiltinLiveMode, string> = {
   'elevenlabs-live': 'ElevenLabs',
   'gemini-live': 'Google',
   'gpt-live': 'OpenAI',
@@ -79,7 +92,7 @@ export const LIVE_ENGINE_VENDOR: Record<LiveEngineMode, string> = {
 }
 
 export function isLiveEngineMode(mode: unknown): mode is LiveEngineMode {
-  return typeof mode === 'string' && (LIVE_ENGINE_MODES as readonly string[]).includes(mode)
+  return isPluginLiveMode(mode) || (typeof mode === 'string' && (LIVE_ENGINE_MODES as readonly string[]).includes(mode))
 }
 
 /** `voice.<engine>.auth`: which credential a live engine runs on (`speech/voice/live_auth.py`);
@@ -103,6 +116,10 @@ export interface LiveEngineStatus {
   credentials?: { apiKey: boolean; nous?: boolean; subscription: boolean }
   /** `refresh`: the Nous login has expired and the next call refreshes it (not verified yet). */
   nousLogin?: 'ready' | 'refresh'
+  /** Plugin engines only: its name, the voices it offers and the config key a choice is saved to. */
+  label?: string
+  voices?: { id: string; name: string }[]
+  voiceKey?: string
 }
 
 /** A credential a live engine runs on (`speech/voice/live_auth.py` `KIND_*`). */
@@ -237,7 +254,11 @@ export interface VoiceLiveHandlers {
   /** Live voice model asked the backend (Hermes) for help. `context` is the recent
    *  transcript window, newest last — GPT-Live delegations carry no text, while
    *  Gemini Live passes the explicit request/action via `options`. */
-  onDelegation: (delegationId: string, context: LiveTranscriptFragment[], options?: VoiceLiveDelegationOptions) => Promise<void> | void
+  onDelegation: (
+    delegationId: string,
+    context: LiveTranscriptFragment[],
+    options?: VoiceLiveDelegationOptions
+  ) => Promise<void> | void
   /** Vendor-side error. `fatal` when the session is gone. */
   onError: (message: string, fatal: boolean) => void
   /** `session.closed` arrived (or the transport dropped without it). */
@@ -285,7 +306,9 @@ function parseEngineStatus(raw: unknown): LiveEngineStatus | undefined {
 
   const record = raw as Record<string, unknown>
   const held =
-    record.credentials && typeof record.credentials === 'object' ? (record.credentials as Record<string, unknown>) : null
+    record.credentials && typeof record.credentials === 'object'
+      ? (record.credentials as Record<string, unknown>)
+      : null
 
   return {
     ...((LIVE_AUTH_MODES as readonly unknown[]).includes(record.auth) && { auth: record.auth as LiveAuthMode }),
@@ -297,6 +320,13 @@ function parseEngineStatus(raw: unknown): LiveEngineStatus | undefined {
       }
     }),
     ...((record.nous_login === 'ready' || record.nous_login === 'refresh') && { nousLogin: record.nous_login }),
+    ...(typeof record.label === 'string' && record.label && { label: record.label }),
+    ...(typeof record.voice_key === 'string' && record.voice_key && { voiceKey: record.voice_key }),
+    ...(Array.isArray(record.voices) && {
+      voices: record.voices.filter(
+        (v): v is { id: string; name: string } => typeof v?.id === 'string' && typeof v?.name === 'string'
+      )
+    }),
     available: Boolean(record.available),
     model: typeof record.model === 'string' ? record.model : '',
     reason: typeof record.reason === 'string' ? record.reason : null,
@@ -317,8 +347,14 @@ export function parseVoiceLiveStatus(response: Record<string, unknown>): VoiceLi
   const rawEngines = response.engines && typeof response.engines === 'object' ? response.engines : {}
   const engines: VoiceLiveStatus['engines'] = {}
 
-  for (const engine of LIVE_ENGINE_MODES) {
-    const parsed = parseEngineStatus((rawEngines as Record<string, unknown>)[engine])
+  for (const engine of [...LIVE_ENGINE_MODES, ...Object.keys(rawEngines).filter(isPluginLiveMode)]) {
+    const entry = (rawEngines as Record<string, unknown>)[engine]
+    const parsed = parseEngineStatus(entry)
+
+    // A plugin on another transport is one this build cannot drive.
+    if (parsed && isPluginLiveMode(engine) && (entry as { transport?: unknown }).transport !== 'gpt-live-webrtc') {
+      parsed.available = false
+    }
 
     if (parsed) {
       engines[engine] = parsed
@@ -333,6 +369,7 @@ export function parseVoiceLiveStatus(response: Record<string, unknown>): VoiceLi
 
   return {
     ...top,
+    ...(isPluginLiveMode(mode) && { available: engines[mode]?.available === true }),
     autoCandidates: Array.isArray(response.auto_candidates)
       ? response.auto_candidates.filter(isLiveEngineMode)
       : undefined,
@@ -405,7 +442,10 @@ export function progressInstruction(note: null | string): string {
 
 /** The closing line after the start of a long answer, said as is (or paraphrased by GPT-Live). */
 export function wrapUpLine(remainingItems: number): string {
-  const more = remainingItems > 0 ? `There ${remainingItems === 1 ? 'is one more item' : `are ${remainingItems} more items`}` : "There's more"
+  const more =
+    remainingItems > 0
+      ? `There ${remainingItems === 1 ? 'is one more item' : `are ${remainingItems} more items`}`
+      : "There's more"
 
   return `${more}; the full answer is in the chat.`
 }
@@ -624,7 +664,16 @@ export class VoiceLiveSession implements VoiceLiveTransport {
    *  older id are dropped by the conversation hook. */
   activeDelegationId: null | string = null
 
-  constructor(handlers: VoiceLiveHandlers, owner: null | OwnerScope = null) {
+  /** Which row of the backend's engine table opens the session: GPT-Live, or a plugin that
+   *  speaks its dialect. */
+  private readonly engine: 'gpt-live' | PluginLiveMode
+
+  constructor(
+    handlers: VoiceLiveHandlers,
+    owner: null | OwnerScope = null,
+    engine: 'gpt-live' | PluginLiveMode = 'gpt-live'
+  ) {
+    this.engine = engine
     this.handlers = handlers
     this.owner = owner
     this.utterances = new LiveUtteranceHold({
@@ -770,7 +819,7 @@ export class VoiceLiveSession implements VoiceLiveTransport {
       session?: { id: string }
       transport?: { sdp: string; type: string }
     }>(requestOwner, {
-      body: { engine: 'gpt-live', history, sdp },
+      body: { engine: this.engine, history, sdp },
       method: 'POST',
       path: '/api/audio/voice-live/session',
       // Above the backend's whole-start budget (speech/voice/live_auth.py STARTUP_BUDGET_S, 40 s,
@@ -1144,7 +1193,7 @@ export class VoiceLiveSession implements VoiceLiveTransport {
 
     this.releaseId = null
     void hermesApiAs(this.releaseOwner ?? resolveOwnerNow(), {
-      body: { engine: 'gpt-live', release_id: releaseId },
+      body: { engine: this.engine, release_id: releaseId },
       method: 'POST',
       path: '/api/audio/voice-live/release',
       timeoutMs: 25_000

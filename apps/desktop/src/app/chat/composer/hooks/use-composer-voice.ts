@@ -12,8 +12,10 @@ import { adoptSpokenReplySession } from '@/lib/spoken-reply'
 import { CONVERSATION_LEASE, READ_ALOUD_LEASE, syncTtsLease } from '@/lib/tts-lease'
 import { spokenAside, type VoiceAside } from '@/lib/voice-aside'
 import {
+  type BuiltinLiveMode,
   engineKeyRoute,
   isLiveEngineMode,
+  isPluginLiveMode,
   LIVE_ENGINE_SIGN_IN,
   LIVE_ENGINE_VENDOR,
   type LiveAuthFallback,
@@ -384,7 +386,9 @@ export function useComposerVoice({
             ...(signIn && {
               action: {
                 label: t.composer.voiceEngineSignIn(signIn.account),
-                onClick: retainVoiceAction(voiceActionHost, held => signInForLiveEngine(signIn.provider, held ?? undefined))
+                onClick: retainVoiceAction(voiceActionHost, held =>
+                  signInForLiveEngine(signIn.provider, held ?? undefined)
+                )
               }
             })
           })
@@ -492,6 +496,11 @@ export function useComposerVoice({
     const owner = pin.owner
     const status = voiceLiveStatusFor(owner)
 
+    // A plugin engine is only ever a chosen one, with no key or plan here: the hook's toast says why.
+    if (isPluginLiveMode(refused)) {
+      return false
+    }
+
     if (configuredVoiceChatMode(status) !== 'auto') {
       return reportRefusedSubscription(error, refused)
     }
@@ -536,7 +545,7 @@ export function useComposerVoice({
   /** A chosen engine whose call went to the subscription and was refused (allowance used up, or
    *  voice not in the plan): say so in the user's words and offer the API key, switching this
    *  engine to it in one click when a key exists. Anything else keeps the hook's own toast. */
-  const reportRefusedSubscription = (error: unknown, refused: LiveEngineMode): boolean => {
+  const reportRefusedSubscription = (error: unknown, refused: BuiltinLiveMode): boolean => {
     // The call's own agent, pinned when it started; its notice acts only while the composer still
     // shows that agent.
     const pin = callOwnerRef.current ?? snapshotVoiceOwner(voiceActionHost)
@@ -622,8 +631,7 @@ export function useComposerVoice({
     // (voice_turn_route.VOICE_LIVE_ASIDE_NOTE: the voice already replied).
     onAside: onSteerHidden
       ? onCall(
-          (text: string) =>
-            sendSpokenAside(() => onSteerHidden(text.replace(/\s+/g, ' ').trim(), spokenAside('live'))),
+          (text: string) => sendSpokenAside(() => onSteerHidden(text.replace(/\s+/g, ' ').trim(), spokenAside('live'))),
           DROPPED_ASIDE
         )
       : undefined,
@@ -637,7 +645,11 @@ export function useComposerVoice({
     // A live voice's steer_hermes, marked spoken: its correction row continues the voice turn (and is
     // where the redirected answer starts: live-voice-corrections.ts).
     onSteer: onSteer
-      ? onCall((text: string, steerMode: 'interrupt' | 'steer' = 'interrupt') => onSteer(text, steerMode, spokenAside('live')), false)
+      ? onCall(
+          (text: string, steerMode: 'interrupt' | 'steer' = 'interrupt') =>
+            onSteer(text, steerMode, spokenAside('live')),
+          false
+        )
       : undefined,
     beginSpokenLine,
     // Dispatched only while the composer still resolves to the call's agent: a dropped submit was

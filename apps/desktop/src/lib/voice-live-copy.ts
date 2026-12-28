@@ -8,6 +8,7 @@ import {
   LIVE_ENGINE_VENDOR,
   type LiveAuthFallback,
   type LiveEngineMode,
+  PLUGIN_ENGINE_LABELS,
   type PluginLiveMode,
   type VoiceChatMode
 } from './voice-live'
@@ -37,8 +38,14 @@ export const ENGINE_COPY: Record<
   })
 }
 
-/** A plugin's id is its name in the menu: \"vox\" reads \"Vox\". */
+/** The engine's own name once a status gave it; before that its id: "vox" reads "Vox". */
 export function pluginVoiceName(mode: PluginLiveMode): string {
+  const label = PLUGIN_ENGINE_LABELS.get(mode)
+
+  if (label) {
+    return label
+  }
+
   return mode
     .slice('plugin:'.length)
     .replace(/[-_]/g, ' ')

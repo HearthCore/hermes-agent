@@ -5,7 +5,7 @@ import { engineShortName } from './voice-live-copy'
 
 const vox = {
   available: true,
-  label: 'Local Live Voice',
+  label: 'VOX Realtime',
   transport: 'gpt-live-webrtc',
   voice: 'nova',
   voice_key: 'plugins.entries.vox.settings.live_voice',
@@ -30,7 +30,7 @@ describe('plugin live engines', () => {
 
     expect(status?.available).toBe(true)
     expect(status?.engines['plugin:vox']).toMatchObject({
-      label: 'Local Live Voice',
+      label: 'VOX Realtime',
       voiceKey: 'plugins.entries.vox.settings.live_voice',
       voices: [{ id: 'nova', name: 'Nova' }]
     })
@@ -50,5 +50,11 @@ describe('plugin live engines', () => {
 
   it('names a plugin engine after its plugin', () => {
     expect(engineShortName({} as never, 'plugin:local-live')).toBe('Local Live')
+  })
+
+  it('prefers the name the engine gave itself', () => {
+    parseVoiceLiveStatus({ available: false, engines: { 'plugin:vox': vox }, mode: 'chained', selected: 'chained' })
+
+    expect(engineShortName({} as never, 'plugin:vox')).toBe('VOX Realtime')
   })
 })

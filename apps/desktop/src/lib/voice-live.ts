@@ -299,6 +299,10 @@ const CONTEXT_WINDOW_MS = 5 * 60_000
 // voice_context limit (which keeps the newest tail).
 const CONTEXT_MAX_CHARS = 6_000
 
+/** CUSTOM PATCH local-live-voice: plugin engines' own names, as the last status answers gave them,
+ *  for the places that only know the mode. */
+export const PLUGIN_ENGINE_LABELS = new Map<string, string>()
+
 function parseEngineStatus(raw: unknown): LiveEngineStatus | undefined {
   if (!raw || typeof raw !== 'object') {
     return undefined
@@ -358,6 +362,10 @@ export function parseVoiceLiveStatus(response: Record<string, unknown>): VoiceLi
 
     if (parsed) {
       engines[engine] = parsed
+    }
+
+    if (parsed?.label && isPluginLiveMode(engine)) {
+      PLUGIN_ENGINE_LABELS.set(engine, parsed.label)
     }
   }
 

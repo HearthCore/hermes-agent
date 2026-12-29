@@ -90,6 +90,8 @@ interface VoiceLiveConversationOptions {
   /** The agent the call was pinned to when it started: every session of the call (the first and
    *  each engine restart) opens for it, never for the composer's owner of the moment. */
   callOwner?: () => null | OwnerScope
+  /** The stored id of the chat the composer shows; null for a chat not created yet. */
+  chatSessionId?: () => null | string
   /** Interrupt the in-flight Hermes turn (Stop-button seam). Fired when a new
    *  delegation supersedes one still running. */
   onInterrupt?: () => Promise<void> | void
@@ -200,6 +202,7 @@ export function useVoiceLiveConversation({
   onAside,
   onReconnect,
   callOwner,
+  chatSessionId,
   onInterrupt,
   onStartFailed,
   onSteer,
@@ -376,6 +379,7 @@ export function useVoiceLiveConversation({
     onAuthFallback,
     onReconnect,
     callOwner,
+    chatSessionId,
     onInterrupt,
     onStartFailed,
     onSteer,
@@ -400,6 +404,7 @@ export function useVoiceLiveConversation({
     onAuthFallback,
     onReconnect,
     callOwner,
+    chatSessionId,
     onInterrupt,
     onStartFailed,
     onSteer,
@@ -920,6 +925,7 @@ export function useVoiceLiveConversation({
     }
 
     const handlers: VoiceLiveHandlers = {
+      chatSessionId: () => latest.current.chatSessionId?.() ?? null,
       onAuthFallback: whileCurrent(fallback => latest.current.onAuthFallback?.(fallback, modeRef.current)),
       // The voice model answers a bare "stop" itself (it just goes quiet) and
       // never delegates it, so the spoken stop phrase is judged on the user

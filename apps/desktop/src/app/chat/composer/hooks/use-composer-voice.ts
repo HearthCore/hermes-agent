@@ -618,6 +618,7 @@ export function useComposerVoice({
   }
 
   const liveConversation = useVoiceLiveConversation({
+    chatSessionId: () => (sessionKey && !isFreshDraftScope(sessionKey) ? sessionKey : null),
     turnProgress,
     voicePrompts,
     beforeMicOpen: () => wakePauseBarrierRef.current ?? undefined,

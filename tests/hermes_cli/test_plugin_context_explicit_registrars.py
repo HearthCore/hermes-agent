@@ -24,10 +24,11 @@ def _configure_catalog_row(ctx, method, name):
         return name
     from hermes_cli.config import atomic_config_write
     from hermes_cli.skill_catalog.identity import source_id
+    plugin = ctx.manifest.name
     ctx.manifest.capabilities = ["skills.catalog"]
     atomic_config_write(ctx._manager.home_path / "config.yaml", {"plugins": {
-        "enabled": ["probe"], "entries": {"probe": {"granted_capabilities": ["skills.catalog"]}}}})
-    return source_id("probe", name)
+        "enabled": [plugin], "entries": {plugin: {"granted_capabilities": ["skills.catalog"]}}}})
+    return source_id(plugin, name)
 
 
 @pytest.mark.parametrize("row", _SCOPED_PROVIDER_REGISTRARS, ids=lambda row: row[0])
@@ -36,7 +37,7 @@ def test_each_registrar_registers_into_its_rows_registry(row):
     name = "probe" + kind.replace("_", "")
     provider = _provider_for(base_ref, name)
     manager = PluginManager()
-    ctx = PluginContext(PluginManifest(name="probe", source="bundled"), manager)
+    ctx = PluginContext(PluginManifest(name=name, source="bundled"), manager)
     registry = importlib.import_module(registry_mod)
     name = _configure_catalog_row(ctx, method, name)
 

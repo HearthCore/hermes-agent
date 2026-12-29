@@ -71,7 +71,9 @@ async function connected() {
 
   emit({ session: { id: 's1' }, type: 'session.started' })
 
-  return { delegates, delegations, sent, session, userSays, voiceSays }
+  const startedByAgent = () => emit({ session: { delegation: 'agent', id: 's1' }, type: 'session.started' })
+
+  return { delegates, delegations, sent, session, startedByAgent, userSays, voiceSays }
 }
 
 afterEach(() => {
@@ -372,5 +374,38 @@ describe('promisesWork', () => {
 
   it.each(ANSWERS)('reads %j as the voice answering itself', reply => {
     expect(promisesWork(reply)).toBe(false)
+  })
+})
+
+describe('a voice with its own agent', () => {
+  it('has nothing recovered for it, and takes a brief without holding it', async () => {
+    vi.useFakeTimers()
+    const call = await connected()
+    call.startedByAgent()
+
+    await smallTalkThenRequest(call)
+    call.voiceSays("Sure, I'll check that.")
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(call.delegations).toEqual([])
+
+    call.delegates('item_1')
+    await vi.advanceTimersByTimeAsync(3_000)
+    call.userSays('And how is your day going so far?')
+    await vi.advanceTimersByTimeAsync(10_000)
+    // The words still come by as an aside: the hook lets them answer a card, nothing else.
+    expect(call.delegations.filter(delegation => !delegation.aside).map(delegation => delegation.id)).toEqual(['item_1'])
+  })
+
+  it('sends Hermes text straight on, a card question marked word for word', async () => {
+    const call = await connected()
+    call.startedByAgent()
+
+    expect(call.session.speak('item_1', 'Done.')).toBeUndefined()
+    expect(call.session.speak('item_1', 'May I?', { verbatim: true })).toBeUndefined()
+    const sent = call.sent.filter(event => event.type === 'session.commentary.append')
+    expect(sent.map(event => [event.content, event.verbatim])).toEqual([
+      ['Done.', undefined],
+      ['May I?', true]
+    ])
   })
 })

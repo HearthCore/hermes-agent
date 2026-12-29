@@ -1,11 +1,15 @@
 import type { Translations } from '@/i18n'
 
 import {
+  type BuiltinLiveMode,
   isLiveEngineMode,
+  isPluginLiveMode,
   LIVE_ENGINE_SIGN_IN,
   LIVE_ENGINE_VENDOR,
   type LiveAuthFallback,
   type LiveEngineMode,
+  PLUGIN_ENGINE_LABELS,
+  type PluginLiveMode,
   type VoiceChatMode
 } from './voice-live'
 
@@ -13,7 +17,7 @@ type ComposerCopy = Translations['composer']
 
 /** Each engine's menu row, short name and missing-key hint (the composer menu and Voice settings). */
 export const ENGINE_COPY: Record<
-  LiveEngineMode,
+  BuiltinLiveMode,
   (c: ComposerCopy) => { label: string; needsKey: string; short: string }
 > = {
   'elevenlabs-live': c => ({
@@ -34,7 +38,25 @@ export const ENGINE_COPY: Record<
   })
 }
 
+/** The engine's own name once a status gave it; before that its id: "vox" reads "Vox". */
+export function pluginVoiceName(mode: PluginLiveMode): string {
+  const label = PLUGIN_ENGINE_LABELS.get(mode)
+
+  if (label) {
+    return label
+  }
+
+  return mode
+    .slice('plugin:'.length)
+    .replace(/[-_]/g, ' ')
+    .replace(/\b[a-z]/g, letter => letter.toUpperCase())
+}
+
 export function engineShortName(c: ComposerCopy, mode: Exclude<VoiceChatMode, 'auto'>): string {
+  if (isPluginLiveMode(mode)) {
+    return pluginVoiceName(mode)
+  }
+
   return isLiveEngineMode(mode) ? ENGINE_COPY[mode](c).short : c.voiceEngineChainedShort
 }
 
@@ -43,7 +65,7 @@ export function engineShortName(c: ComposerCopy, mode: Exclude<VoiceChatMode, 'a
 export function authFallbackNotice(t: Translations, fallback: LiveAuthFallback, mode: LiveEngineMode): string | null {
   const signIn = LIVE_ENGINE_SIGN_IN[mode]
 
-  if (!signIn) {
+  if (!signIn || isPluginLiveMode(mode)) {
     return null
   }
 

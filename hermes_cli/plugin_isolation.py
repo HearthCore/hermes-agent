@@ -51,6 +51,8 @@ HOST_UNSUPPORTED_CTX_METHODS: dict[str, str] = {
     "register_telegram_handler": "the handler factory receives the native Telegram Application",
     "register_slack_action_handler": "the callback receives native slack_bolt ack/body objects",
     "register_dashboard_auth_provider": "dashboard auth is owned by the launch process, not a profile",
+    # CUSTOM PATCH local-live-voice
+    "register_realtime_voice_provider": "voice sessions are opened on the gateway with the profile's credentials",
     "register_approval_transport": "approval transports hold the live approval request/response channel",
     "post_message": "the returned handle is bound to the gateway's event loop and live adapter",
     "apost_message": "the returned handle is bound to the gateway's event loop and live adapter",

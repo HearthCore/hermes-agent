@@ -5,6 +5,7 @@
 * ``chained`` — STT → Hermes turn → TTS;
 * ``gpt-live`` / ``grok-live`` / ``gemini-live`` / ``elevenlabs-live`` — one full-duplex vendor
   voice model (the "mouth") holds the conversation and delegates real work to Hermes (the "brain");
+* ``plugin:<plugin-id>`` — a voice plugin of the profile, picked by name, never by ``auto``;
 * ``auto`` (the default for new configs) — the first engine in ``AUTO_ORDER`` whose credential
   resolves for the talked-to profile, else ``chained``.
 
@@ -18,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from agent.realtime_voice.registry import PLUGIN_MODE, engines as plugin_engines, provider_for
 from speech.voice import elevenlabs_live, gemini_live, grok_live, live
 from speech.voice.live_policy import greeting_text, voice_section
 
@@ -90,9 +92,17 @@ VOICE_CHAT_MODES = (AUTO_MODE, CHAINED_MODE, *LIVE_ENGINES)
 _ALIASES = {alias: engine.mode for engine in LIVE_ENGINES.values() for alias in engine.aliases}
 
 
+def voice_chat_modes() -> tuple[str, ...]:
+    """Picker and writer choices under the caller's profile. Plugin registrations can change."""
+    return (*VOICE_CHAT_MODES, *sorted(plugin_engines()))
+
+
 def normalize_voice_chat_mode(raw: Any) -> Optional[str]:
     """A canonical mode for ``raw`` (any spelling), or None when it names nothing."""
-    word = str(raw or "").strip().lower().replace("_", "-")
+    word = str(raw or "").strip().lower()
+    if PLUGIN_MODE.fullmatch(word):
+        return word if provider_for(word) is not None else None
+    word = word.replace("_", "-")
     if word in VOICE_CHAT_MODES:
         return word
     return _ALIASES.get(word)
@@ -103,6 +113,10 @@ def voice_chat_mode(voice: dict[str, Any]) -> str:
     raw = voice.get("voice_chat_mode")
     if raw is None or not str(raw).strip():
         return AUTO_MODE
+    # A plugin that is not loaded must never silently route the microphone to another provider.
+    word = str(raw).strip().lower()
+    if PLUGIN_MODE.fullmatch(word):
+        return word
     return normalize_voice_chat_mode(raw) or CHAINED_MODE
 
 
@@ -113,6 +127,9 @@ def resolve_voice_live_status(voice: Optional[dict[str, Any]] = None) -> dict[st
     voice = voice_section() if voice is None else voice
     selected = voice_chat_mode(voice)
     engines = {mode: engine.status(voice) for mode, engine in LIVE_ENGINES.items()}
+    engines.update({mode: _plugin_status(mode) for mode in plugin_engines()})
+    if PLUGIN_MODE.fullmatch(selected) and selected not in engines:
+        engines[selected] = _plugin_status(selected)
     auto_candidates = [mode for mode in AUTO_ORDER if engines[mode]["available"]]
     mode = selected
     if selected == AUTO_MODE:
@@ -133,6 +150,48 @@ def resolve_voice_live_status(voice: Optional[dict[str, Any]] = None) -> dict[st
     }
 
 
+# CUSTOM PATCH local-live-voice
+PLUGIN_TRANSPORT = "gpt-live-webrtc"
+
+
+def _plugin_status(mode: str) -> dict[str, Any]:
+    provider = provider_for(mode)
+    details: dict[str, Any] = {}
+    try:
+        ready = provider is not None and provider.is_available() is True
+        if ready:
+            details = dict(provider.live_status() or {})
+    except Exception:  # health: allow BLE001 -- a broken plugin cannot break every voice picker
+        ready = False
+    name = mode.removeprefix("plugin:")
+    voice_key = str(details.get("voice_key") or "")
+    voices = [{"id": str(v.get("id")), "name": str(v.get("name") or v.get("id"))}
+              for v in details.get("voices") or [] if isinstance(v, dict) and v.get("id")]
+    return {
+        "transport": PLUGIN_TRANSPORT,
+        "label": str(provider.display_name if provider else name),
+        "available": ready,
+        "reason": None if ready else f"Voice plugin {name} unavailable. Check its setup or enable it.",
+        "model": "",
+        "voice": str(details.get("voice") or ""),
+        "voices": voices,
+        # A plugin may only be written its own settings.
+        "voice_key": voice_key if voice_key.startswith(f"plugins.entries.{name}.") else "",
+        "source": None,
+    }
+
+
+def _plugin_session(mode: str, req: LiveSessionRequest, voice: dict[str, Any]) -> dict[str, Any]:
+    provider = provider_for(mode)
+    if provider is None or provider.is_available() is not True:
+        raise ValueError(f"Voice plugin {mode.removeprefix('plugin:')} is unavailable")
+    if not req.sdp.strip():
+        raise ValueError("The voice plugin needs the renderer's SDP offer")
+    answer = provider.create_session(req.sdp, req.history)
+    return {"session": answer["session"], "transport": answer["transport"],
+            "engine": mode, "greeting": greeting_text(voice)}
+
+
 def create_live_session(req: LiveSessionRequest) -> dict[str, Any]:
     """Open a vendor session for ``req.engine`` under the current profile scope.
 
@@ -140,7 +199,10 @@ def create_live_session(req: LiveSessionRequest) -> dict[str, Any]:
     call connects (``""`` when ``voice.greeting`` is off). Raises ``ValueError`` for an unknown
     engine or a missing credential, ``RuntimeError`` when the vendor refuses.
     """
-    engine = LIVE_ENGINES.get(normalize_voice_chat_mode(req.engine) or "")
+    mode = normalize_voice_chat_mode(req.engine)
+    if mode and PLUGIN_MODE.fullmatch(mode):
+        return _plugin_session(mode, req, voice_section())
+    engine = LIVE_ENGINES.get(mode or "")
     if engine is None:
         raise ValueError(f"unknown live voice engine: {req.engine!r}")
     voice = voice_section()
@@ -151,7 +213,10 @@ def release_live_session(engine: str, release_id: str) -> dict[str, Any]:
     """End the session ``release_id`` names on ``engine`` (hang-up) under the current profile scope:
     ``{"outcome", "usage"}`` (``live.RELEASE_*``). An engine with nothing to release answers
     ``unknown``. Raises ``ValueError`` for an unknown engine."""
-    row = LIVE_ENGINES.get(normalize_voice_chat_mode(engine) or "")
+    mode = normalize_voice_chat_mode(engine)
+    if mode and PLUGIN_MODE.fullmatch(mode):
+        return {"outcome": live.RELEASE_UNKNOWN, "usage": None}
+    row = LIVE_ENGINES.get(mode or "")
     if row is None:
         raise ValueError(f"unknown live voice engine: {engine!r}")
     return row.release(release_id) if row.release and release_id else {"outcome": live.RELEASE_UNKNOWN, "usage": None}

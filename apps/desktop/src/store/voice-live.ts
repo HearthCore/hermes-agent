@@ -5,6 +5,7 @@ import { type OwnerScope, type ProfileScope, resolveOwnerNow } from '@/api/clien
 import {
   fetchVoiceLiveStatus,
   isLiveEngineMode,
+  isPluginLiveMode,
   LIVE_ENGINE_SIGN_IN,
   type LiveAuthMode,
   type LiveEngineMode,
@@ -77,9 +78,12 @@ export async function refreshVoiceLiveStatus(owner?: null | OwnerScope): Promise
     epoch: writeEpoch,
     generation,
     // Fresh, not joined onto a GET already in flight: that one may predate a write or a sign-in.
-    promise: fetchVoiceLiveStatus(ownerKey ? { connectionId: owner?.connectionId, profile: owner?.profile } : undefined, {
-      fresh: true
-    })
+    promise: fetchVoiceLiveStatus(
+      ownerKey ? { connectionId: owner?.connectionId, profile: owner?.profile } : undefined,
+      {
+        fresh: true
+      }
+    )
       .then(status => {
         // A late answer still resolves for its caller but must not overwrite a
         // newer read of its slot, nor the ambient status of another route.
@@ -194,7 +198,8 @@ export function prewarmVoiceLive(owner: null | OwnerScope, history: () => LiveHi
   const status = voiceLiveStatusFor(owner)
   const mode = selectedVoiceChatMode(status)
 
-  if (isLiveEngineMode(mode) && status?.available) {
+  // A plugin engine speaks GPT-Live's dialect: nothing can be made before the call either.
+  if (isLiveEngineMode(mode) && !isPluginLiveMode(mode) && status?.available) {
     // Warmed for the owner resolved now: the shape a call pins and its session takes the grant with.
     LIVE_ENGINES[mode].prewarm?.(resolveOwnerNow(owner ?? undefined), history())
   }
@@ -212,7 +217,10 @@ export function prewarmVoiceLive(owner: null | OwnerScope, history: () => LiveHi
  * bare profile name would resolve through this machine's pool, missing a
  * profile served only by a remote gateway.
  */
-export async function setVoiceChatMode(mode: VoiceChatMode, owner?: null | OwnerScope): Promise<null | VoiceLiveStatus> {
+export async function setVoiceChatMode(
+  mode: VoiceChatMode,
+  owner?: null | OwnerScope
+): Promise<null | VoiceLiveStatus> {
   return writeVoiceConfig('voice.voice_chat_mode', mode, owner)
 }
 
@@ -229,7 +237,11 @@ export async function setLiveEngineAuth(
 
 /** `owner` is the agent whose picker or notice made the change (a Bot chat on the launch
  *  profile included), passed by the caller: never inferred from whichever chat is current. */
-async function writeVoiceConfig(key: string, value: string, owner?: null | OwnerScope): Promise<null | VoiceLiveStatus> {
+async function writeVoiceConfig(
+  key: string,
+  value: string,
+  owner?: null | OwnerScope
+): Promise<null | VoiceLiveStatus> {
   // The profile rides in the params too: on a backend shared by several
   // profiles an unscoped write edits its launch profile.
   // An owner without a connection is on the active one: the same gateway its status was read from.
@@ -258,7 +270,10 @@ function voiceAgentKey(owner?: null | OwnerScope): string {
 /** After a write or sign-in for agent `agent` (captured before it started), re-read every status
  *  slot that still names that agent now: `owner`'s own, the ambient one, and each mounted pane's
  *  entry. A slot that moved to another agent meanwhile (the route switched) is left alone. */
-function refreshAgentVoiceLiveStatus(owner: null | OwnerScope | undefined, agent: string): Promise<null | VoiceLiveStatus> {
+function refreshAgentVoiceLiveStatus(
+  owner: null | OwnerScope | undefined,
+  agent: string
+): Promise<null | VoiceLiveStatus> {
   const own = voiceLiveOwnerKey(owner)
 
   if (own && agent === ambientAgentKey()) {

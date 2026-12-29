@@ -93,7 +93,11 @@ LIVE_PERSONA = (
 VOICE_LIVE_TURN_NOTE = (
     "[Note: this message is a delegation from a live spoken conversation. The text is a voice "
     "transcript (it may contain mis-hearings, hesitations and later corrections; use the latest "
-    "intent). Your reply will be spoken aloud: answer in plain conversational sentences, start with "
+    "intent). The live voice agent handed it to you during a call; the user did not type it. Until "
+    "your final answer, write as little interim text as you can, since it is read aloud. "
+    "Approvals, questions and other safeguards work as usual: the hand-off is not an approval, and "
+    "the voice agent cannot give one for the user. "
+    "Your reply will be spoken aloud: answer in plain conversational sentences, start with "
     "the answer itself, keep it short (a few sentences unless the user asked for detail), no "
     "markdown, no lists, no code blocks, no URLs or file paths read out. Say each number once with "
     "one unit system (\"about 8 degrees\", not both Celsius and Fahrenheit). Do the work with "

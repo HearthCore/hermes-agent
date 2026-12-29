@@ -71,7 +71,9 @@ async function connected() {
 
   emit({ session: { id: 's1' }, type: 'session.started' })
 
-  return { delegates, delegations, sent, session, userSays, voiceSays }
+  const startedByAgent = () => emit({ session: { delegation: 'agent', id: 's1' }, type: 'session.started' })
+
+  return { delegates, delegations, sent, session, startedByAgent, userSays, voiceSays }
 }
 
 afterEach(() => {
@@ -372,5 +374,24 @@ describe('promisesWork', () => {
 
   it.each(ANSWERS)('reads %j as the voice answering itself', reply => {
     expect(promisesWork(reply)).toBe(false)
+  })
+})
+
+describe('a voice with its own agent', () => {
+  it('has nothing submitted for it: no recovered promise and no aside to the open task', async () => {
+    vi.useFakeTimers()
+    const call = await connected()
+    call.startedByAgent()
+
+    await smallTalkThenRequest(call)
+    call.voiceSays("Sure, I'll check that.")
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(call.delegations).toEqual([])
+
+    call.delegates('item_1')
+    await vi.advanceTimersByTimeAsync(3_000)
+    call.userSays('And how is your day going so far?')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(call.delegations.map(delegation => delegation.id)).toEqual(['item_1'])
   })
 })

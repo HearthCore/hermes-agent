@@ -192,7 +192,7 @@ interface LiveServerEvent {
   error?: { type?: string; code?: null | string; message?: string; client_event_id?: string }
   usage?: { seconds?: number }
   reason?: string
-  session?: { id: string }
+  session?: { id: string; delegation?: string }
 }
 
 export interface LiveTranscriptFragment {
@@ -931,6 +931,8 @@ export class VoiceLiveSession implements VoiceLiveTransport {
 
     switch (event.type) {
       case 'session.started':
+        // A voice with an agent of its own (VOX) decides alone what Hermes gets.
+        this.utterances.voiceDecides = event.session?.delegation === 'agent'
         this.handleStarted(event.session?.id)
 
         return

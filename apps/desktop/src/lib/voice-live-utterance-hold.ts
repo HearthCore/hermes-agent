@@ -55,6 +55,10 @@ export interface UtteranceHoldHost {
  *  while the user may still be talking. Owns every timer these rules need. */
 export class LiveUtteranceHold {
   private readonly host: UtteranceHoldHost
+  /** The voice answers on its own and hands over only by opening a delegation: words it kept to
+   *  itself are never an aside to the task, and a line that sounds like a promise is not
+   *  recovered. */
+  voiceDecides = false
   /** The user's open utterance so far (closed by the delegation GPT-Live opens for it, or by its
    *  settle), and its number. */
   private utterance = ''
@@ -144,6 +148,10 @@ export class LiveUtteranceHold {
       const utterance = this.utteranceId
       const request = this.closeUtterance() ?? ''
       const active = this.host.activeDelegationId()
+
+      if (this.voiceDecides) {
+        return
+      }
 
       if (request && active && !this.host.finalized()) {
         // Discard the uncertain reading, but later chunks still wait for any newer decision.

@@ -378,7 +378,7 @@ describe('promisesWork', () => {
 })
 
 describe('a voice with its own agent', () => {
-  it('has nothing submitted for it: no recovered promise and no aside to the open task', async () => {
+  it('has nothing recovered for it, and takes a brief without holding it', async () => {
     vi.useFakeTimers()
     const call = await connected()
     call.startedByAgent()
@@ -392,6 +392,20 @@ describe('a voice with its own agent', () => {
     await vi.advanceTimersByTimeAsync(3_000)
     call.userSays('And how is your day going so far?')
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(call.delegations.map(delegation => delegation.id)).toEqual(['item_1'])
+    // The words still come by as an aside: the hook lets them answer a card, nothing else.
+    expect(call.delegations.filter(delegation => !delegation.aside).map(delegation => delegation.id)).toEqual(['item_1'])
+  })
+
+  it('sends Hermes text straight on, a card question marked word for word', async () => {
+    const call = await connected()
+    call.startedByAgent()
+
+    expect(call.session.speak('item_1', 'Done.')).toBeUndefined()
+    expect(call.session.speak('item_1', 'May I?', { verbatim: true })).toBeUndefined()
+    const sent = call.sent.filter(event => event.type === 'session.commentary.append')
+    expect(sent.map(event => [event.content, event.verbatim])).toEqual([
+      ['Done.', undefined],
+      ['May I?', true]
+    ])
   })
 })

@@ -188,7 +188,7 @@ interface LiveServerEvent {
   delta?: string
   start_ms?: number
   end_ms?: number
-  delegation?: { id: string; type: string; target: string }
+  delegation?: { id: string; type: string; target: string; brief?: VoiceDelegationBrief }
   error?: { type?: string; code?: null | string; message?: string; client_event_id?: string }
   usage?: { seconds?: number }
   reason?: string
@@ -213,8 +213,18 @@ export interface LiveTranscriptFragment {
   relayed?: true
 }
 
+/** A voice with its own agent words the hand-off itself: `text` is the turn the chat shows
+ *  (the task, what the user said, the context), `note` goes to the model only, `task` alone
+ *  names the request. */
+export interface VoiceDelegationBrief {
+  text: string
+  note: string
+  task: string
+}
+
 export interface VoiceLiveDelegationOptions {
   request?: string
+  brief?: VoiceDelegationBrief
   /** `aside`: the user spoke during the call and the voice opened no delegation for it (GPT-Live
    *  keeps a correction to the running task in its transcript); `request` is what they said. */
   action?: 'aside' | 'ask' | 'cancel' | 'steer'
@@ -230,7 +240,9 @@ export interface VoiceLiveTransport {
   think(delegationId: null | string, content: string): void
   /** Returns the hand-off's id when the transport reports its readings (`onSpeechHeard` /
    *  `onSpeechUnheard`); without one the hand-off counts as heard. */
-  speak(delegationId: null | string, content: string): number | void
+  speak(delegationId: null | string, content: string, options?: { verbatim?: boolean }): number | void
+  /** The voice has its own agent: it alone hands over, and tells Hermes' answers itself. */
+  voiceDecides?(): boolean
   /** Say one short "still working" line now, from the latest status note (null: none yet). */
   progress(delegationId: null | string, note: null | string): void
   /** The start of a long answer was spoken: close it in a sentence or two and point to the chat. */
@@ -948,7 +960,7 @@ export class VoiceLiveSession implements VoiceLiveTransport {
 
         if (id && !this.utterances.joinsRecovery(id)) {
           this.delegationOpened(id)
-          this.utterances.delegationCreated(id)
+          this.utterances.delegationCreated(id, event.delegation?.brief)
         }
 
         return
@@ -1065,8 +1077,20 @@ export class VoiceLiveSession implements VoiceLiveTransport {
 
   /** A result the voice should say aloud (GPT-Live is trained to paraphrase it; the persona's
    *  result policy asks for it as given): what it says next is that result. */
-  speak(delegationId: null | string, content: string): number {
+  speak(delegationId: null | string, content: string, options?: { verbatim?: boolean }): number | void {
+    // A voice with its own agent takes the text as material, not as a reading: nothing to
+    // wait for or retry. `verbatim` (a card's question) is still read word for word.
+    if (this.voiceDecides()) {
+      this.appendCommentary(delegationId, content, options?.verbatim)
+
+      return
+    }
+
     return this.commentary.say(delegationId, content)
+  }
+
+  voiceDecides(): boolean {
+    return this.utterances.voiceDecides
   }
 
   dropQueuedSpeech(ids?: readonly number[]): void {
@@ -1092,13 +1116,14 @@ export class VoiceLiveSession implements VoiceLiveTransport {
     return this.clockLagMs === null ? 0 : Date.now() - this.clockLagMs
   }
 
-  private appendCommentary(delegationId: null | string, content: string): void {
+  private appendCommentary(delegationId: null | string, content: string, verbatim?: boolean): void {
     for (const chunk of chunkForCommentary(content)) {
       this.send({
         content: chunk,
         delegation_id: this.utterances.wireId(delegationId),
         event_id: this.nextEventId('say'),
-        type: 'session.commentary.append'
+        type: 'session.commentary.append',
+        ...(verbatim ? { verbatim: true } : {})
       })
     }
   }

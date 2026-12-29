@@ -1,4 +1,4 @@
-import type { LiveTranscriptFragment, VoiceLiveDelegationOptions } from '@/lib/voice-live'
+import type { LiveTranscriptFragment, VoiceDelegationBrief, VoiceLiveDelegationOptions } from '@/lib/voice-live'
 import { promisesWork } from '@/lib/voice-live-promise'
 import { isVoiceRequestWords } from '@/lib/voice-stop-word'
 
@@ -56,8 +56,8 @@ export interface UtteranceHoldHost {
 export class LiveUtteranceHold {
   private readonly host: UtteranceHoldHost
   /** The voice answers on its own and hands over only by opening a delegation: words it kept to
-   *  itself are never an aside to the task, and a line that sounds like a promise is not
-   *  recovered. */
+   *  itself can only answer a card (the hook never adds them to the task), and a line that sounds
+   *  like a promise is not recovered. */
   voiceDecides = false
   /** The user's open utterance so far (closed by the delegation GPT-Live opens for it, or by its
    *  settle), and its number. */
@@ -149,10 +149,6 @@ export class LiveUtteranceHold {
       const request = this.closeUtterance() ?? ''
       const active = this.host.activeDelegationId()
 
-      if (this.voiceDecides) {
-        return
-      }
-
       if (request && active && !this.host.finalized()) {
         // Discard the uncertain reading, but later chunks still wait for any newer decision.
         const timer = window.setTimeout(() => {
@@ -168,7 +164,7 @@ export class LiveUtteranceHold {
             window.clearTimeout(timer)
           }
         }
-      } else if (request) {
+      } else if (request && !this.voiceDecides) {
         this.unclaimed = utterance
         this.armRecovery()
       }
@@ -249,12 +245,24 @@ export class LiveUtteranceHold {
 
   /** Hand a delegation to the hook now, or hold it while the user may still be finishing their
    *  request (a second one GPT-Live opens for the rest of it replaces the first). */
-  delegationCreated(id: string): void {
+  delegationCreated(id: string, brief?: VoiceDelegationBrief): void {
     this.releaseAsides()
     const now = Date.now()
     this.unclaimed = null
     this.clearRecovery()
     const held = this.heldDelegation
+
+    // The voice's own agent sends a brief once it has the whole request: nothing to wait for.
+    if (brief) {
+      if (held) {
+        window.clearTimeout(held.timer)
+        this.heldDelegation = null
+      }
+
+      this.openDelegation(id, this.host.contextWindow(), brief)
+
+      return
+    }
 
     if (held) {
       held.id = id
@@ -311,14 +319,14 @@ export class LiveUtteranceHold {
   }
 
   /** The delegation owns what the user just said: words after it are a new utterance. */
-  private openDelegation(id: string, context: LiveTranscriptFragment[]): void {
+  private openDelegation(id: string, context: LiveTranscriptFragment[], brief?: VoiceDelegationBrief): void {
     if (this.host.finalized()) {
       return
     }
 
     const utterance = this.utteranceId
     this.closeUtterance()
-    void this.host.onDelegation(id, context, { utterance })
+    void this.host.onDelegation(id, context, { utterance, ...(brief ? { brief, request: brief.task } : {}) })
   }
 
   /** End the open utterance: a delegation GPT-Live opened for it owns it (a correction said right

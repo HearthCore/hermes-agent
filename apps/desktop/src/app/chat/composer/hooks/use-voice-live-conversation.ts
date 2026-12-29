@@ -820,7 +820,13 @@ export function useVoiceLiveConversation({
       const answered = answeredCard && (await answeredCard)
 
       // Judged after an await: an ended or cancelled call's aside concerns nothing (ignored).
-      return stillOwns(session, undefined, epoch) && !answered && corrections.concernsTask(request, asideView)
+      // A voice with its own agent decides what reaches the task; here its words only answer cards.
+      return (
+        stillOwns(session, undefined, epoch) &&
+        !answered &&
+        !session.voiceDecides?.() &&
+        corrections.concernsTask(request, asideView)
+      )
     }
 
     /** Settle the words' claim on the card the turn is blocked on: true when they answered it (taken
@@ -1007,19 +1013,21 @@ export function useVoiceLiveConversation({
         const epoch = cancelEpochRef.current
 
         // The chat shows what the user said, never the voice's rewrite of it (that reaches the model).
+        // A brief is the exception: it marks what the voice's agent asks and quotes the user.
+        const brief = options?.brief
         const { prompt: said, restatement } = delegationTurn(
           heard,
           options?.request,
           session.userWordsSettled?.() === true
         )
-        const heardPrompt = withoutTaskStatus(said, options?.action)
+        const heardPrompt = brief ? brief.text : withoutTaskStatus(said, options?.action)
 
         const ignored =
           options?.action === 'aside'
             ? // Judged whole: "Use Rome. How's it going?" is a change even though "Use Rome." alone is
               // too short to read as one; Hermes still gets only the change (heardPrompt).
               !(await asideForTask(utterance, options.request ?? '', epoch))
-            : notForHermes(heardPrompt, options?.action)
+            : !brief && notForHermes(heardPrompt, options?.action)
 
         // The aside judgement may have awaited: a call that ended meanwhile takes nothing more.
         if (ignored || !stillOwns(session, undefined, epoch)) {
@@ -1064,7 +1072,7 @@ export function useVoiceLiveConversation({
         // is one is "Stop. Actually, …" whose rest has not transcribed yet:
         // settle, then read the transcript again. Only a still-bare stop phrase
         // ends the conversation.
-        const stopOnly = Boolean(heardPrompt) && isVoiceStopCommand(heardPrompt)
+        const stopOnly = !brief && Boolean(heardPrompt) && isVoiceStopCommand(heardPrompt)
 
         let reread: null | ReturnType<typeof delegationPrompt> = null
 
@@ -1079,7 +1087,7 @@ export function useVoiceLiveConversation({
         }
 
         const source = reread ?? heard
-        const voiceContext = `${source.context}${restatement}`
+        const voiceContext = brief ? brief.note : `${source.context}${restatement}`
         const prompt = reread ? reread.prompt : heardPrompt
         delegatedThroughRef.current = source.through
 
@@ -1412,7 +1420,14 @@ export function useVoiceLiveConversation({
 
       if (prompt && askedCard.isNew(prompt) && floorRef.current.free(now)) {
         askedCard.markAsked(prompt)
-        session.speak(delegationId, prompts?.speech(prompt) ?? prompt.question)
+        const question = prompts?.speech(prompt) ?? prompt.question
+
+        // A card's question is read as written, not retold by a voice with its own agent.
+        if (session.voiceDecides?.()) {
+          session.speak(delegationId, question, { verbatim: true })
+        } else {
+          session.speak(delegationId, question)
+        }
       }
 
       const note = progressNoteRef.current

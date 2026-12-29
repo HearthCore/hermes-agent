@@ -192,6 +192,7 @@ const isBareStop = (prompt: string) => !prompt || isVoiceStopCommand(prompt)
  * remote track is producing audio; `thinking` = a delegation is in flight in
  * Hermes. There is no `transcribing` phase: the voice model owns speech.
  */
+// health: allow FUNC_LINES -- local patch: one more pass-through option (chatSessionId); splitting this hook is upstream's work
 export function useVoiceLiveConversation({
   busy,
   busyInputMode = null,

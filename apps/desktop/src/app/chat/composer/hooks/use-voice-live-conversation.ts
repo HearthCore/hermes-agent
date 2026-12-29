@@ -878,6 +878,24 @@ export function useVoiceLiveConversation({
         : { heard, owned }
     }
 
+    /** The turn a delegation makes, and what reaches the model beside it. The chat shows what the
+     *  user said, never the voice's rewrite of it (that reaches the model). A brief is the
+     *  exception: it marks what the voice's agent asks and quotes the user, so it is the turn. */
+    const delegationWords = (heard: ReturnType<typeof delegationPrompt>, options?: VoiceLiveDelegationOptions) => {
+      const brief = options?.brief
+
+      if (brief) {
+        return { context: () => brief.note, prompt: brief.text }
+      }
+
+      const { prompt, restatement } = delegationTurn(heard, options?.request, session.userWordsSettled?.() === true)
+
+      return {
+        context: (heardContext: string) => `${heardContext}${restatement}`,
+        prompt: withoutTaskStatus(prompt, options?.action)
+      }
+    }
+
     /** A callback from this call, dropped once the call is no longer the current one (hung up, or
      *  replaced by a newer call) before it touches shared state or schedules work. */
     const whileCurrent =
@@ -1012,22 +1030,14 @@ export function useVoiceLiveConversation({
         // Snapshot before any await: a spoken cancel or a hang-up meanwhile takes this one too.
         const epoch = cancelEpochRef.current
 
-        // The chat shows what the user said, never the voice's rewrite of it (that reaches the model).
-        // A brief is the exception: it marks what the voice's agent asks and quotes the user.
-        const brief = options?.brief
-        const { prompt: said, restatement } = delegationTurn(
-          heard,
-          options?.request,
-          session.userWordsSettled?.() === true
-        )
-        const heardPrompt = brief ? brief.text : withoutTaskStatus(said, options?.action)
+        const { prompt: heardPrompt, context: modelContext } = delegationWords(heard, options)
 
         const ignored =
           options?.action === 'aside'
             ? // Judged whole: "Use Rome. How's it going?" is a change even though "Use Rome." alone is
               // too short to read as one; Hermes still gets only the change (heardPrompt).
               !(await asideForTask(utterance, options.request ?? '', epoch))
-            : !brief && notForHermes(heardPrompt, options?.action)
+            : notForHermes(heardPrompt, options?.action)
 
         // The aside judgement may have awaited: a call that ended meanwhile takes nothing more.
         if (ignored || !stillOwns(session, undefined, epoch)) {
@@ -1072,7 +1082,7 @@ export function useVoiceLiveConversation({
         // is one is "Stop. Actually, …" whose rest has not transcribed yet:
         // settle, then read the transcript again. Only a still-bare stop phrase
         // ends the conversation.
-        const stopOnly = !brief && Boolean(heardPrompt) && isVoiceStopCommand(heardPrompt)
+        const stopOnly = Boolean(heardPrompt) && isVoiceStopCommand(heardPrompt)
 
         let reread: null | ReturnType<typeof delegationPrompt> = null
 
@@ -1087,7 +1097,7 @@ export function useVoiceLiveConversation({
         }
 
         const source = reread ?? heard
-        const voiceContext = brief ? brief.note : `${source.context}${restatement}`
+        const voiceContext = modelContext(source.context)
         const prompt = reread ? reread.prompt : heardPrompt
         delegatedThroughRef.current = source.through
 

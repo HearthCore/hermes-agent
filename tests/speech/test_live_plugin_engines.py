@@ -93,3 +93,23 @@ def test_a_session_without_an_offer_is_refused(vox):
 def test_the_registry_namespace_is_the_plugin_id():
     assert registry.provider_for("gpt-live") is None
     assert registry.provider_for("plugin:Bad Name") is None
+
+
+def test_a_plugin_that_takes_it_is_told_which_chat_the_call_started_from(vox, monkeypatch):
+    seen = []
+
+    def create_session(sdp_offer, history=None, session_id=""):
+        seen.append(session_id)
+        return {"session": {"id": "s1"}, "transport": {"type": "webrtc", "sdp": "answer"}}
+
+    monkeypatch.setattr(vox, "create_session", create_session)
+    create_live_session(LiveSessionRequest(engine="plugin:vox", sdp="offer", chat_session_id="chat-1"))
+    create_live_session(LiveSessionRequest(engine="plugin:vox", sdp="offer"))
+
+    assert seen == ["chat-1", ""]
+
+
+def test_a_plugin_with_the_older_signature_still_gets_its_session(vox):
+    result = create_live_session(LiveSessionRequest(engine="plugin:vox", sdp="offer", chat_session_id="chat-1"))
+
+    assert result["transport"]["sdp"] == "answer" and vox.offers == [("offer", None)]

@@ -263,6 +263,8 @@ export interface VoiceLiveTransport {
 }
 
 export interface VoiceLiveHandlers {
+  /** The stored id of the chat the call was started from; a plugin engine can report back to it. */
+  chatSessionId?: () => null | string
   /** Live voice model asked the backend (Hermes) for help. `context` is the recent
    *  transcript window, newest last — GPT-Live delegations carry no text, while
    *  Gemini Live passes the explicit request/action via `options`. */
@@ -735,6 +737,12 @@ export class VoiceLiveSession implements VoiceLiveTransport {
     return transcriptWindow(this.transcript)
   }
 
+  private chatOrigin(): { chat_session_id?: string } {
+    const chat = this.engine === 'gpt-live' ? null : this.handlers.chatSessionId?.()
+
+    return chat ? { chat_session_id: chat } : {}
+  }
+
   async start(history: LiveHistoryMessage[]): Promise<void> {
     if (this.peer) {
       throw new Error('GPT-Live session already started')
@@ -839,7 +847,7 @@ export class VoiceLiveSession implements VoiceLiveTransport {
       session?: { id: string }
       transport?: { sdp: string; type: string }
     }>(requestOwner, {
-      body: { engine: this.engine, history, sdp },
+      body: { engine: this.engine, history, sdp, ...this.chatOrigin() },
       method: 'POST',
       path: '/api/audio/voice-live/session',
       // Above the backend's whole-start budget (speech/voice/live_auth.py STARTUP_BUDGET_S, 40 s,

@@ -16,6 +16,7 @@ engine through one session interface (``apps/desktop/src/lib/voice-live-engines.
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -38,6 +39,8 @@ class LiveSessionRequest:
     voice: Optional[str] = None
     resume_handle: str = ""
     no_search: bool = False
+    #: The stored id of the chat the call was started from, "" when the client names none.
+    chat_session_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -187,7 +190,11 @@ def _plugin_session(mode: str, req: LiveSessionRequest, voice: dict[str, Any]) -
         raise ValueError(f"Voice plugin {mode.removeprefix('plugin:')} is unavailable")
     if not req.sdp.strip():
         raise ValueError("The voice plugin needs the renderer's SDP offer")
-    answer = provider.create_session(req.sdp, req.history)
+    # A plugin that can report back to the chat asks for it by taking ``session_id``.
+    extra = {}
+    if "session_id" in inspect.signature(provider.create_session).parameters:
+        extra["session_id"] = req.chat_session_id
+    answer = provider.create_session(req.sdp, req.history, **extra)
     return {"session": answer["session"], "transport": answer["transport"],
             "engine": mode, "greeting": greeting_text(voice)}
 

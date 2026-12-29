@@ -31,4 +31,7 @@ class RealtimeVoiceProvider(ProviderBase):
     def create_session(self, sdp_offer: str, history: Optional[list] = None) -> dict[str, Any]:
         """Exchange the renderer's SDP offer for ``{"session": {"id"}, "transport":
         {"type": "webrtc", "sdp"}}``. Raise ``ValueError`` for a missing setting and
-        ``RuntimeError`` (without credentials in the text) when the server refuses."""
+        ``RuntimeError`` (without credentials in the text) when the server refuses.
+
+        An implementation that also takes ``session_id: str = ""`` is given the stored id of
+        the chat the call was started from. It comes from the client: verify it before use."""
